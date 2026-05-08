@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>羊了个羊 · 一人公司演示</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: linear-gradient(135deg, #2b5a2b, #1e3b1e);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+            user-select: none;
+        }
+        .game-wrapper {
+            width: 800px;
+            background: rgba(255,255,255,0.15);
+            backdrop-filter: blur(10px);
+            border-radius: 30px;
+            padding: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .title {
+            font-size: 2.5rem;
+            font-weight: bold;
+            color: #ffd966;
+            text-shadow: 2px 2px 4px #000;
+            margin-bottom: 10px;
+        }
+        .game-area {
+            position: relative;
+            width: 750px;
+            height: 400px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 20px;
+            margin-bottom: 20px;
+            overflow: hidden;
+            box-shadow: inset 0 0 30px rgba(0,0,0,0.5);
+        }
+        .card {
+            position: absolute;
+            width: 70px;
+            height: 70px;
+            background: #f9e076;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.5rem;
+            cursor: pointer;
+            box-shadow: 2px 4px 10px rgba(0,0,0,0.4), inset 0 -3px 0 rgba(0,0,0,0.2);
+            transition: transform 0.1s, box-shadow 0.1s;
+            border: 2px solid #fff3b0;
+            color: #333;
+        }
+        .card:hover {
+            transform: scale(1.05);
+            box-shadow: 2px 6px 14px rgba(0,0,0,0.5), inset 0 -3px 0 rgba(0,0,0,0.2);
+        }
+        .card.covered {
+            filter: brightness(0.7);
+            cursor: not-allowed;
+        }
+        .slot-container {
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            background: rgba(0,0,0,0.5);
+            border-radius: 20px;
+            padding: 15px 20px;
+            min-height: 90px;
+            align-items: center;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .slot {
+            width: 60px;
+            height: 60px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2rem;
+            border: 2px dashed rgba(255,255,255,0.5);
+        }
+        .slot.filled {
+            background: #f9e076;
+            border: 2px solid #fff3b0;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+        }
+        .status {
+            color: white;
+            font-size: 1.2rem;
+            margin-bottom: 10px;
+            font-weight: bold;
+            text-align: center;
+        }
+        .btn {
+            padding: 12px 30px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            background: #f9a03f;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 6px 0 #c76d1a;
+            transition: all 0.1s;
+            margin: 0 10px;
+        }
+        .btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 #c76d1a;
+        }
+        .win { color: #ffd966; font-size: 2rem; }
+        .lose { color: #ff6b6b; font-size: 2rem; }
+    </style>
+</head>
+<body>
+    <div class="game-wrapper">
+        <div class="title">🐑 羊了个羊 · OPC一人版</div>
+        <div class="game-area" id="gameArea"></div>
+        <div class="status" id="status">点击卡片放入槽位，集齐三个相同图案消除</div>
+        <div class="slot-container" id="slotContainer"></div>
+        <div>
+            <button class="btn" id="restartBtn">🔄 重新开始</button>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            // ---------- 游戏配置 ----------
+            const CARD_SIZE = 70;               // 卡片宽高
+            const AREA_W = 750, AREA_H = 400;   // 游戏区域
+            const LAYERS = 3;                   // 层数
+            const EMOJIS = ['🐑','🐮','🐷','🐔','🐶','🐱','🐸','🐵']; // 8种图案
+            const EACH_COUNT = 3;               // 每种图案3张
+            const TOTAL_CARDS = EMOJIS.length * EACH_COUNT; // 24张
+
+            // 槽位最大数量
+            const MAX_SLOTS = 7;
+
+            // ---------- 游戏状态 ----------
+            let cards = [];              // { id, emoji, x, y, layer, removed, element }
+            let slots = [];             // 槽位中的图案数组
+            let gameOver = false;
+            let gameWin = false;
+
+            // DOM 元素
+            const gameArea = document.getElementById('gameArea');
+            const slotContainer = document.getElementById('slotContainer');
+            const statusDiv = document.getElementById('status');
+            const restartBtn = document.getElementById('restartBtn');
+
+            // ---------- 工具函数 ----------
+            function shuffle(arr) {
+                for (let i = arr.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [arr[i], arr[j]] = [arr[j], arr[i]];
+                }
+                return arr;
+            }
+
+            // 检测两个矩形是否重叠（用于遮盖判断）
+            function rectsOverlap(r1, r2) {
+                return !(r1.x + CARD_SIZE <= r2.x || r2.x + CARD_SIZE <= r1.x ||
+                         r1.y + CARD_SIZE <= r2.y || r2.y + CARD_SIZE <= r1.y);
+            }
+
+            // ---------- 生成卡片位置 ----------
+            function generateCardPositions() {
+                // 为每层生成不重叠（或尽量少重叠）的位置，但层间可以重叠形成遮盖
+                const positions = [];
+                const cardsPerLayer = Math.ceil(TOTAL_CARDS / LAYERS);
+                const margin = 10;
+
+                for (let layer = 0; layer < LAYERS; layer++) {
+                    const layerCards = [];
+                    const maxAttempts = 200;
+                    let attempts = 0;
+                    while (layerCards.length < cardsPerLayer && attempts < maxAttempts) {
+                        const x = margin + Math.random() * (AREA_W - CARD_SIZE - margin * 2);
+                        const y = margin + Math.random() * (AREA_H - CARD_SIZE - margin * 2);
+                        // 检查与同层已有卡片是否重叠
+                        let overlap = false;
+                        for (let c of layerCards) {
+                            if (rectsOverlap({x, y}, {x: c.x, y: c.y})) {
+                                overlap = true;
+                                break;
+                            }
+                        }
+                        if (!overlap) {
+                            layerCards.push({x, y, layer});
+                        }
+                        attempts++;
+                    }
+                    // 若未填满（极少数情况），强制填充不重叠的位置
+                    while (layerCards.length < cardsPerLayer) {
+                        const x = margin + Math.random() * (AREA_W - CARD_SIZE - margin * 2);
+                        const y = margin + Math.random() * (AREA_H - CARD_SIZE - margin * 2);
+                        layerCards.push({x, y, layer});
+                    }
+                    positions.push(...layerCards);
+                }
+                // 截取到 TOTAL_CARDS
+                return positions.slice(0, TOTAL_CARDS);
+            }
+
+            // ---------- 初始化/重置游戏 ----------
+            function initGame() {
+                gameOver = false;
+                gameWin = false;
+                slots = [];
+                statusDiv.textContent = '点击卡片放入槽位，集齐三个相同图案消除';
+                statusDiv.className = 'status';
+
+                // 创建图案池：每种图案 EACH_COUNT 张，总 TOTAL_CARDS
+                let emojiPool = [];
+                EMOJIS.forEach(emoji => {
+                    for (let i = 0; i < EACH_COUNT; i++) emojiPool.push(emoji);
+                });
+                emojiPool = shuffle(emojiPool);
+
+                // 生成卡片位置
+                const positions = generateCardPositions();
+                positions.forEach((pos, index) => {
+                    pos.emoji = emojiPool[index];
+                });
+
+                // 构建卡片数组
+                cards = positions.map((pos, index) => ({
+                    id: index,
+                    emoji: pos.emoji,
+                    x: pos.x,
+                    y: pos.y,
+                    layer: pos.layer,
+                    removed: false,
+                }));
+
+                renderAll();
+            }
+
+            // ---------- 判断某卡片是否被遮盖 ----------
+            function isCovered(card) {
+                // 如果已移除，不算遮盖
+                if (card.removed) return true;
+                for (let other of cards) {
+                    if (other.id === card.id || other.removed) continue;
+                    // 只有更高层的卡片才会遮盖当前卡片
+                    if (other.layer > card.layer &&
+                        rectsOverlap(
+                            {x: card.x, y: card.y},
+                            {x: other.x, y: other.y}
+                        )) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // ---------- 更新UI：绘制卡片和槽位 ----------
+            function renderAll() {
+                // 清空游戏区域
+                gameArea.innerHTML = '';
+
+                // 绘制卡片
+                cards.forEach(card => {
+                    if (card.removed) return;
+                    const div = document.createElement('div');
+                    div.className = 'card';
+                    div.style.left = card.x + 'px';
+                    div.style.top = card.y + 'px';
+                    div.style.zIndex = card.layer;
+                    div.textContent = card.emoji;
+                    // 检查是否被遮盖
+                    if (isCovered(card)) {
+                        div.classList.add('covered');
+                    }
+                    div.addEventListener('click', (e) => handleCardClick(card, div));
+                    gameArea.appendChild(div);
+                    card.element = div; // 保存引用
+                });
+
+                // 绘制槽位
+                renderSlots();
+            }
+
+            function renderSlots() {
+                slotContainer.innerHTML = '';
+                // 显示7个槽位
+                for (let i = 0; i < MAX_SLOTS; i++) {
+                    const slotDiv = document.createElement('div');
+                    slotDiv.className = 'slot';
+                    if (i < slots.length) {
+                        slotDiv.classList.add('filled');
+                        slotDiv.textContent = slots[i];
+                    }
+                    slotContainer.appendChild(slotDiv);
+                }
+            }
+
+            // ---------- 检查并消除槽位中的三连 ----------
+            function checkAndEliminate() {
+                let eliminated = false;
+                // 统计每个图案在槽位中的索引
+                const countMap = new Map(); // key: emoji, value: [index1, index2, ...]
+                slots.forEach((emoji, idx) => {
+                    if (!countMap.has(emoji)) countMap.set(emoji, []);
+                    countMap.get(emoji).push(idx);
+                });
+
+                // 寻找第一个达到3个的图案
+                for (let [emoji, indices] of countMap.entries()) {
+                    if (indices.length >= 3) {
+                        // 移除这三个（从后往前移除，索引从大到小排序）
+                        const toRemove = indices.slice(0, 3).sort((a,b) => b - a);
+                        toRemove.forEach(idx => slots.splice(idx, 1));
+                        eliminated = true;
+                        break; // 一次只消除一组，之后会再次检查
+                    }
+                }
+
+                if (eliminated) {
+                    // 递归检查，可能消除后又有新的三连
+                    checkAndEliminate();
+                }
+            }
+
+            // ---------- 检查胜利/失败条件 ----------
+            function checkGameState() {
+                // 胜利：所有卡片都已移除
+                const allRemoved = cards.every(card => card.removed);
+                if (allRemoved) {
+                    gameWin = true;
+                    gameOver = true;
+                    statusDiv.textContent = '🎉 恭喜！你赢了！你比羊了个羊更强！';
+                    statusDiv.className = 'status win';
+                    return;
+                }
+
+                // 失败：槽位已满（≥7个）且无法消除三连
+                if (slots.length >= MAX_SLOTS) {
+                    // 检查是否还有可消除的三连
+                    const countMap = new Map();
+                    slots.forEach(emoji => {
+                        countMap.set(emoji, (countMap.get(emoji) || 0) + 1);
+                    });
+                    const canEliminate = Array.from(countMap.values()).some(count => count >= 3);
+                    if (!canEliminate) {
+                        gameOver = true;
+                        gameWin = false;
+                        statusDiv.textContent = '😵 槽位已满，游戏结束！再试一次吧~';
+                        statusDiv.className = 'status lose';
+                    }
+                }
+            }
+
+            // ---------- 点击卡片处理 ----------
+            function handleCardClick(card, element) {
+                if (gameOver || gameWin) return;
+                if (card.removed) return;
+                if (isCovered(card)) {
+                    // 提示不可点击
+                    element.style.transform = 'scale(0.9)';
+                    setTimeout(() => { element.style.transform = ''; }, 150);
+                    return;
+                }
+
+                // 移除卡片
+                card.removed = true;
+                // 将图案加入槽位
+                slots.push(card.emoji);
+
+                // 检查消除
+                checkAndEliminate();
+
+                // 更新UI
+                renderAll();
+
+                // 检查游戏状态
+                checkGameState();
+
+                // 如果游戏结束，重新渲染状态
+                if (gameOver) {
+                    renderAll();
+                }
+            }
+
+            // ---------- 事件绑定 ----------
+            restartBtn.addEventListener('click', initGame);
+
+            // 启动游戏
+            initGame();
+        })();
+    </script>
+</body>
+</html>
